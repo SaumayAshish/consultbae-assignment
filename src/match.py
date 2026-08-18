@@ -39,10 +39,12 @@ from . import normalize as N
 RULE_SCORE = {
     "email_identity": 1.0,
     "phone_exact": 1.0,
+    "name_metro_unique": 0.72,
 }
 CONFIDENCE_OF_RULE = {
     "email_identity": "exact",
     "phone_exact": "exact",
+    "name_metro_unique": "probable",
 }
 
 
@@ -118,7 +120,50 @@ def resolve(records: dict[int, dict], log) -> tuple[UnionFind, dict[int, set[str
             uf.union(rids[0], other)
             edge_rules.append((rids[0], other, "phone_exact"))
 
+    # ---------------------------------------------------------------- pass 3
     ambiguities: list[dict] = []
+    blocks: dict[tuple[str, str], list[int]] = defaultdict(list)
+    for rid, r in records.items():
+        if r["name_key"] and r["metro"]:
+            blocks[(r["name_key"], r["metro"])].append(rid)
+
+    for (nkey, metro), rids in sorted(blocks.items()):
+        if len(rids) < 2:
+            continue
+        # Work at cluster level: passes 1-2 may already have joined some of these.
+        cluster_of: dict[int, list[int]] = defaultdict(list)
+        for rid in rids:
+            cluster_of[uf.find(rid)].append(rid)
+        if len(cluster_of) < 2:
+            continue     # already one person, nothing to decide
+
+        # A source appearing in two different clusters inside one name block means
+        # two different people share this name in this metro. Refuse to merge.
+        source_to_clusters: dict[str, set[int]] = defaultdict(set)
+        for root, members in cluster_of.items():
+            for rid in members:
+                source_to_clusters[records[rid]["source_id"]].add(root)
+        colliding = {s: c for s, c in source_to_clusters.items() if len(c) > 1}
+        if colliding:
+            detail = {
+                "name_key": nkey, "metro": metro,
+                "clusters": {str(root): [records[r]["source_id"] + "#" + str(records[r]["row_number"])
+                                         for r in mem]
+                             for root, mem in cluster_of.items()},
+                "colliding_sources": sorted(colliding),
+            }
+            ambiguities.append(detail)
+            log.add(None, None, "(matching)", "homonym_ambiguous_match",
+                    f"{nkey} / {metro}: {len(cluster_of)} distinct clusters, "
+                    f"source(s) {sorted(colliding)} appear in more than one")
+            continue
+
+        # Unambiguous: exactly one cluster per source in this block -> same person.
+        roots = sorted(cluster_of)
+        anchor = roots[0]
+        for root in roots[1:]:
+            uf.union(anchor, root)
+            edge_rules.append((cluster_of[anchor][0], cluster_of[root][0], "name_metro_unique"))
 
     # -------------------------------------------------- collect rules per root
     per_root: dict[int, set[str]] = defaultdict(set)
