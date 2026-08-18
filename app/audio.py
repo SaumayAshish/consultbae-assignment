@@ -216,6 +216,11 @@ def extract(path: str | Path) -> AudioProperties:
         p.quality_score, p.quality_label, p.quality_flags = 0, "poor", ["undecodable"]
         return p
 
+    # Trap 1: MediaRecorder WebM has no duration in the header -> derive it.
+    if p.duration_seconds is None and m["n_samples"] and p.sample_rate_hz:
+        p.duration_seconds = round(m["n_samples"] / p.sample_rate_hz, 3)
+        p.duration_source = "decoded sample count"
+
     # bitrate: container value if present, else measured from file size
     br = astream.get("bit_rate") or fmt.get("bit_rate")
     if br not in (None, "N/A", "0"):
