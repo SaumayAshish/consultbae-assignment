@@ -77,6 +77,12 @@ def _close(_exc):
         conn.close()
 
 
+def require_key():
+    supplied = request.headers.get("X-API-Key") or request.args.get("api_key")
+    if supplied != API_KEY:
+        abort(401, description="bad or missing X-API-Key")
+
+
 # --------------------------------------------------------------------------
 # identity resolution for an incoming submission
 # --------------------------------------------------------------------------
@@ -237,6 +243,67 @@ def health():
                                          "skill_category IS NULL").fetchone()["c"],
                    submissions=conn.execute("SELECT count(*) c FROM "
                                             "audio_submission").fetchone()["c"])
+
+
+@app.get("/api/people/untagged")
+def api_untagged():
+    require_key()
+    limit = min(request.args.get("limit", default=100, type=int), 500)
+    force = request.args.get("force", "").lower() in ("1", "true", "yes")
+    where = "" if force else "WHERE p.skill_category IS NULL"
+    rows = db().execute(
+        f"SELECT p.person_id, p.full_name, p.city, p.experience_years, "
+        f"(SELECT group_concat(s.name, ', ') FROM person_skill ps "
+        f" JOIN skill s ON s.skill_id = ps.skill_id WHERE ps.person_id = p.person_id) "
+        f"AS skills FROM person p {where} ORDER BY p.person_id LIMIT ?",
+        (limit,)).fetchall()
+    data = [{**dict(r), "skills": (r["skills"] or "").split(", ") if r["skills"] else []}
+            for r in rows]
+    # Wrapped in an object rather than returned as a bare array on purpose:
+    # n8n's HTTP Request node auto-explodes a top-level array into items, which
+    # makes the downstream Split Out node's behaviour depend on the payload
+    # shape. An object keeps the flow deterministic.
+    return jsonify(count=len(data), data=data)
+
+
+@app.post("/api/people/tags")
+def api_write_tags():
+    require_key()
+    payload = request.get_json(silent=True)
+    if payload is None:
+        return jsonify(ok=False, error="expected a JSON body"), 400
+    items = payload if isinstance(payload, list) else payload.get("results", [payload])
+
+    valid = {"automation-heavy", "web-dev", "data", "hybrid", "unclear"}
+    conn, updated, rejected = db(), 0, []
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    for item in items:
+        try:
+            pid = int(item["person_id"])
+        except (KeyError, TypeError, ValueError):
+            rejected.append({"item": item, "why": "missing/invalid person_id"})
+            continue
+        cat = str(item.get("category", "")).strip().lower()
+        if cat not in valid:
+            rejected.append({"person_id": pid, "why": f"category {cat!r} not in {sorted(valid)}"})
+            continue
+        try:
+            conf = float(item.get("confidence", 0.0))
+        except (TypeError, ValueError):
+            conf = 0.0
+        cur = conn.execute(
+            "UPDATE person SET skill_category=?, skill_category_confidence=?, "
+            "skill_category_rationale=?, skill_category_source=?, tagged_at=? "
+            "WHERE person_id=?",
+            (cat, max(0.0, min(1.0, conf)), str(item.get("rationale", ""))[:500],
+             str(item.get("source", "n8n-llm"))[:40], now, pid))
+        updated += cur.rowcount
+    conn.commit()
+    return jsonify(ok=True, updated=updated, rejected=rejected,
+                   remaining_untagged=conn.execute(
+                       "SELECT count(*) c FROM person WHERE skill_category IS NULL"
+                   ).fetchone()["c"])
 
 
 @app.get("/api/submissions")
