@@ -1,0 +1,24 @@
+# Free-tier Render deployment.
+#
+# Note the caveat, because it matters and is discussed in SCALE.md: Render's
+# free tier has an ephemeral filesystem, so the SQLite database and the uploaded
+# audio are wiped on every restart. The build command rebuilds the database from
+# the CSVs on boot so the app always comes up with the merged data intact;
+# recordings submitted before a restart do not survive. Anything real needs
+# Postgres + object storage, which is exactly the Task 5 conversation.
+services:
+  - type: web
+    name: consultbae-audio
+    runtime: python
+    plan: free
+    buildCommand: |
+      apt-get update && apt-get install -y ffmpeg || true
+      pip install -r requirements.txt
+    startCommand: python -m src.pipeline build && gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120 app.server:app
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11"
+      - key: CB_API_KEY
+        generateValue: true
+      - key: MAX_UPLOAD_MB
+        value: "25"
