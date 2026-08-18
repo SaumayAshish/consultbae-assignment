@@ -291,6 +291,13 @@ def ingest_all(conn: sqlite3.Connection, raw_dir: Path, today: date | None = Non
             rows = list(csv.reader(fh))
 
         header, body = rows[0], rows[1:]
+        # Registered up front so source_record's FK is satisfied; row_count is
+        # corrected once the file has actually been walked.
+        conn.execute(
+            "INSERT OR REPLACE INTO source_file (source_id,filename,system_name,"
+            "loaded_at,row_count,sha256) VALUES (?,?,?,?,0,?)",
+            (source_id, spec["filename"], spec["system_name"], now, sha))
+
         seen_fingerprints: dict[str, int] = {}
         row_number = 0
         inserted = 0
@@ -349,10 +356,8 @@ def ingest_all(conn: sqlite3.Connection, raw_dir: Path, today: date | None = Non
                 f"VALUES ({','.join('?' * len(cols))})", vals)
             inserted += 1
 
-        conn.execute(
-            "INSERT OR REPLACE INTO source_file (source_id,filename,system_name,"
-            "loaded_at,row_count,sha256) VALUES (?,?,?,?,?,?)",
-            (source_id, spec["filename"], spec["system_name"], now, inserted, sha))
+        conn.execute("UPDATE source_file SET row_count = ? WHERE source_id = ?",
+                     (inserted, source_id))
 
     _log_structural_gaps(log)
     return log
