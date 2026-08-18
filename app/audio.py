@@ -117,6 +117,12 @@ def _analyse(path: Path) -> tuple[dict, str]:
         raise RuntimeError(f"ffmpeg analysis failed: {err.strip()[-300:]}")
 
     overall = err.split("Overall", 1)[-1]
+    # ebur128 prints a per-frame progress line every 100 ms that also contains
+    # "I: ... LUFS". Only the block after "Summary:" holds the final integrated
+    # value, so parse strictly from there -- otherwise every clip comes back as
+    # the -70 LUFS the first frame always reports. (This cost me 20 minutes.)
+    summary = err.split("Summary:", 1)[-1] if "Summary:" in err else ""
+    peak_block = summary.split("True peak", 1)[-1] if "True peak" in summary else ""
     metrics = {
         "rms_db": _grab(overall, "RMS level dB"),
         "peak_db": _grab(overall, "Peak level dB"),
@@ -125,9 +131,9 @@ def _analyse(path: Path) -> tuple[dict, str]:
         "flat_factor": _grab(overall, "Flat factor"),
         "abs_peak_count": _grab(overall, "Abs Peak count"),
         "n_samples": _grab(overall, "Number of samples"),
-        "lufs": _grab(err, "I"),
-        "lra": _grab(err, "LRA"),
-        "true_peak": _grab(err.split("True peak", 1)[-1], "Peak"),
+        "lufs": _grab(summary, "I"),
+        "lra": _grab(summary, "LRA"),
+        "true_peak": _grab(peak_block, "Peak"),
         "silence_total": sum(float(x) for x in
                              re.findall(r"silence_duration:\s*([\d.]+)", err)),
     }
