@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Submissions · ConsultBae{% endblock %}
+{% block body %}
+<h1>Submissions</h1>
+<p class="sub">{{ subs|length }} recording(s). Every property below was extracted
+   automatically on upload — nothing here is typed by the submitter.</p>
+
+{% if not subs %}
+  <div class="card muted">Nothing submitted yet. <a href="{{ url_for('index') }}">Record one →</a></div>
+{% endif %}
+
+{% for s in subs %}
+<div class="card" {% if highlight == s.submission_id %}style="border-color:var(--accent)"{% endif %}>
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <b>#{{ s.submission_id }} · {{ s.submitted_name }}</b>
+      <span class="muted mono"> {{ s.submitted_phone }}</span>
+      {% if s.person_name %}
+        <span class="muted"> → linked to person #{{ s.person_id }}
+          ({{ s.person_name }}{% if s.city %}, {{ s.city }}{% endif %})
+          via <code>{{ s.matched_by }}</code></span>
+      {% endif %}
+    </div>
+    <div class="row">
+      <span class="pill {{ s.quality_label }}">{{ s.quality_label }} · {{ s.quality_score }}/100</span>
+      <span class="pill">{{ s.capture_method }}</span>
+    </div>
+  </div>
+
+  <div class="row" style="margin:14px 0">
+    <audio controls preload="metadata" src="{{ url_for('audio_file', name=s.stored_filename) }}"></audio>
+    <span class="muted mono">{{ s.codec }} · {{ (s.file_size_bytes/1024)|round(0)|int }} KB
+      · {{ s.created_at }}</span>
+  </div>
+
+  <div class="metrics">
+    <div class="metric"><span>Duration</span><b>{{ '%.2f'|format(s.duration_seconds or 0) }} s</b></div>
+    <div class="metric"><span>Sample rate</span><b>{{ s.sample_rate_khz }} kHz</b></div>
+    <div class="metric"><span>Bitrate</span><b>{{ s.bitrate_kbps }} kbps</b></div>
+    <div class="metric"><span>Loudness (RMS)</span><b>{{ '%.1f'|format(s.loudness_dbfs or 0) }} dB</b></div>
+    <div class="metric"><span>Loudness (R128)</span><b>{{ '%.1f'|format(s.loudness_lufs or 0) }} LUFS</b></div>
+    <div class="metric"><span>Peak</span><b>{{ '%.1f'|format(s.peak_dbfs or 0) }} dB</b></div>
+    <div class="metric"><span>Noise floor</span><b>{{ '%.1f'|format(s.noise_floor_dbfs or 0) }} dB</b></div>
+    <div class="metric"><span>Est. SNR</span><b>{{ '%.1f'|format(s.est_snr_db or 0) }} dB</b></div>
+    <div class="metric"><span>Clipping</span><b>{{ s.clipping_pct }} %</b></div>
+    <div class="metric"><span>Silence</span><b>{{ s.silence_pct }} %</b></div>
+    <div class="metric"><span>Channels</span><b>{{ s.channels }}</b></div>
+  </div>
+
+  {% if s.quality_flags %}
+    <div style="margin-top:12px">
+      {% for f in s.quality_flags %}<span class="pill poor">{{ f }}</span> {% endfor %}
+    </div>
+  {% endif %}
+  {% if s.extraction_error %}
+    <div class="note err">Extraction error: {{ s.extraction_error }}</div>
+  {% endif %}
+</div>
+{% endfor %}
+{% endblock %}

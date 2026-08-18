@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Submit a voice recording</h1>
+<p class="sub">Record straight in the browser, or upload a file (max {{ max_mb }} MB).
+   Your submission is attached to your existing worker record by phone number.</p>
+
+<div class="grid">
+  <div class="card">
+    <form id="f" autocomplete="off">
+      <label for="name">Full name</label>
+      <input type="text" id="name" name="name" placeholder="Ritu Sharma" required>
+
+      <label for="phone">Phone number</label>
+      <input type="tel" id="phone" name="phone" placeholder="+91 90000 00146" required>
+      <div class="muted" style="font-size:12.5px;margin-top:5px">
+        +91XXXXXXXXXX, 0XXXXXXXXXX and plain 10-digit all work — it is normalised
+        the same way the merge pipeline normalises the source files.
+      </div>
+
+      <h2>1 · Record</h2>
+      <div class="row">
+        <button type="button" id="rec" class="rec">● Start recording</button>
+        <button type="button" id="stop" class="ghost" disabled>■ Stop</button>
+        <span id="timer" class="mono muted">0.0s</span>
+      </div>
+      <div id="meter"><div id="meterbar"></div></div>
+
+      <h2>2 · …or upload a file</h2>
+      <input type="file" id="file" accept="audio/*">
+
+      <div class="card" id="preview" style="display:none;background:var(--panel2);margin-top:16px">
+        <div class="row">
+          <audio id="player" controls></audio>
+          <span id="previewinfo" class="mono muted"></span>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top:18px">
+        <button type="submit" id="send" disabled>Submit recording</button>
+        <span id="msg"></span>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">What gets extracted</h2>
+    <p class="muted" style="font-size:13.5px">
+      On submit the file is decoded once with ffmpeg and these properties are
+      stored alongside the recording:</p>
+    <ul class="muted" style="font-size:13.5px;line-height:1.9;padding-left:18px">
+      <li><b>Duration</b> — from the container, or recomputed from the decoded
+          sample count when the container has none (Chrome's MediaRecorder
+          writes WebM with no duration header).</li>
+      <li><b>Sample rate</b> in kHz — note that Opus always decodes at 48 kHz
+          regardless of the microphone.</li>
+      <li><b>Bitrate</b> in kbps — container value, or file size ÷ duration.</li>
+      <li><b>Loudness</b> — mean RMS in dBFS <i>and</i> EBU R128 integrated LUFS.</li>
+      <li><b>Quality estimate</b> (bonus) — noise floor, estimated SNR, clipping
+          percentage and silence percentage, combined into a 0–100 score.</li>
+    </ul>
+    <div class="note">Every point deducted from the quality score is traceable
+      to a measured number, so a reviewer can see <i>why</i> a clip was flagged
+      rather than trusting a black box.</div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+const $ = s => document.querySelector(s);
+let blob = null, rec = null, chunks = [], t0 = 0, tick = null, actx = null, raf = null;
+
+function setBlob(b, label){
+  blob = b;
+  $("#player").src = URL.createObjectURL(b);
+  $("#preview").style.display = "block";
+  $("#previewinfo").textContent = `${label} · ${(b.size/1024).toFixed(0)} KB · ${b.type||"unknown type"}`;
+  $("#send").disabled = false;
+}
+
+$("#file").addEventListener("change", e => {
+  const f = e.target.files[0];
+  if (f) { setBlob(f, f.name); document.forms.f.dataset.capture = "file-upload"; }
+});
+
+$("#rec").addEventListener("click", async () => {
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,
+      noiseSuppression:false, autoGainControl:false}});
+  } catch (err) {
+    $("#msg").innerHTML = `<span class="err">Microphone blocked: ${err.name}. Upload a file instead.</span>`;
+    return;
+  }
+  // Chrome gives webm/opus, Safari gives mp4/aac -- ask for what the browser
+  // actually supports rather than hard-coding a mime type.
+  const mime = ["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg"]
+    .find(m => MediaRecorder.isTypeSupported(m)) || "";
+  rec = new MediaRecorder(stream, mime ? {mimeType:mime} : {});
+  chunks = [];
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  rec.onstop = () => {
+    stream.getTracks().forEach(t => t.stop());
+    const type = rec.mimeType || "audio/webm";
+    const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+    const b = new Blob(chunks, {type});
+    b.name = `recording.${ext}`;
+    setBlob(new File([b], `recording.${ext}`, {type}), "browser recording");
+    document.forms.f.dataset.capture = "browser-record";
+    cancelAnimationFrame(raf); $("#meter").style.display = "none";
+    if (actx) { actx.close(); actx = null; }
+  };
+  rec.start();
+
+  // live input meter, so the person can see the mic is actually working
+  actx = new (window.AudioContext||window.webkitAudioContext)();
+  const an = actx.createAnalyser(); an.fftSize = 1024;
+  actx.createMediaStreamSource(stream).connect(an);
+  const buf = new Uint8Array(an.fftSize);
+  $("#meter").style.display = "block";
+  (function draw(){
+    an.getByteTimeDomainData(buf);
+    let peak = 0;
+    for (const v of buf) peak = Math.max(peak, Math.abs(v-128)/128);
+    $("#meterbar").style.width = Math.min(100, peak*180) + "%";
+    $("#meterbar").style.background = peak > 0.92 ? "var(--bad)" : "var(--good)";
+    raf = requestAnimationFrame(draw);
+  })();
+
+  t0 = Date.now();
+  tick = setInterval(() => $("#timer").textContent =
+    ((Date.now()-t0)/1000).toFixed(1)+"s", 100);
+  $("#rec").disabled = true; $("#stop").disabled = false;
+  $("#msg").textContent = "";
+});
+
+$("#stop").addEventListener("click", () => {
+  rec && rec.state !== "inactive" && rec.stop();
+  clearInterval(tick);
+  $("#rec").disabled = false; $("#stop").disabled = true;
+});
+
+$("#f").addEventListener("submit", async e => {
+  e.preventDefault();
+  if (!blob) return;
+  const fd = new FormData();
+  fd.append("name", $("#name").value);
+  fd.append("phone", $("#phone").value);
+  fd.append("capture_method", document.forms.f.dataset.capture || "file-upload");
+  fd.append("audio", blob, blob.name || "recording.webm");
+
+  $("#send").disabled = true;
+  $("#msg").innerHTML = '<span class="muted">Uploading and analysing…</span>';
+  try {
+    const r = await fetch("/submit", {method:"POST", body:fd});
+    const j = await r.json();
+    if (!j.ok) {
+      $("#msg").innerHTML = `<span class="err">${j.error}</span>`;
+      $("#send").disabled = false; return;
+    }
+    const p = j.properties;
+    $("#msg").innerHTML = `<span class="ok">Saved as #${j.submission_id}` +
+      ` (matched: ${j.matched_by}) — ${p.duration_seconds}s, ` +
+      `${p.sample_rate_khz} kHz, ${p.bitrate_kbps} kbps, ${p.quality_label}.</span>`;
+    setTimeout(() => location.href = j.redirect, 1200);
+  } catch (err) {
+    $("#msg").innerHTML = `<span class="err">${err}</span>`;
+    $("#send").disabled = false;
+  }
+});
+</script>
+{% endblock %}

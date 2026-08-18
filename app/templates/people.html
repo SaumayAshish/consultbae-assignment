@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Merged database · ConsultBae{% endblock %}
+{% block body %}
+<h1>Merged database</h1>
+<p class="sub">{{ stats.from_sources }} unique people merged from {{ stats.source_rows }} rows
+   across 3 source files · {{ stats.three }} appear in all three ·
+   {{ stats.tagged or 0 }} tagged by the n8n flow{% if stats.from_app %} ·
+   {{ stats.from_app }} added by the audio app{% endif %}.</p>
+
+<form class="card" method="get" style="padding:14px">
+  <div class="row">
+    <input type="search" name="q" value="{{ q }}" placeholder="Search name, city or skill…">
+    <button type="submit">Search</button>
+    {% if q %}<a href="{{ url_for('people') }}" class="muted" style="font-size:13px">clear</a>{% endif %}
+  </div>
+</form>
+
+<div class="card" style="padding:8px 0;overflow-x:auto">
+<table>
+  <thead><tr>
+    <th>#</th><th>Name</th><th>Contact</th><th>City</th><th>Sources</th>
+    <th>Match</th><th>Comp</th><th>Gig</th><th>Category</th><th>Skills</th>
+  </tr></thead>
+  <tbody>
+  {% for p in people %}
+  <tr>
+    <td class="mono muted">{{ p.person_id }}</td>
+    <td><b>{{ p.full_name }}</b>
+      {% if p.audio_count %}<span class="pill">{{ p.audio_count }} audio</span>{% endif %}
+      {% if p.needs_review %}<br><span class="muted" style="font-size:11.5px">{{ p.review_reason }}</span>{% endif %}
+    </td>
+    <td class="mono muted" style="font-size:11.5px">
+      {{ p.email or '—' }}<br>{{ p.phone or '—' }}</td>
+    <td>{{ p.city or p.metro or '—' }}</td>
+    <td class="mono" style="font-size:11.5px">
+      {{ 'N' if p.in_naukri else '·' }}{{ 'G' if p.in_gig else '·' }}{{ 'C' if p.in_cbnexus else '·' }}
+    </td>
+    <td><span class="pill {{ 'good' if p.match_confidence == 'exact' else 'usable' if p.match_confidence == 'probable' }}">{{ p.match_confidence }}</span></td>
+    <td class="mono" style="font-size:11.5px">
+      {% if p.ctc_annual_inr %}₹{{ '{:,.0f}'.format(p.ctc_annual_inr) }}/yr{% else %}—{% endif %}
+      {% if p.rate_inr_per_hour %}<br>₹{{ '%.0f'|format(p.rate_inr_per_hour) }}/hr{% endif %}
+    </td>
+    <td style="font-size:12px">
+      {{ p.gig_status or '—' }}
+      {% if p.projects_completed is not none %}<br><span class="muted">{{ p.projects_completed }} projects</span>{% endif %}
+      {% if p.verified %}<br><span class="pill good">verified</span>{% endif %}
+    </td>
+    <td>{% if p.skill_category %}<span class="pill good">{{ p.skill_category }}</span>
+        <br><span class="muted" style="font-size:11px">{{ p.skill_category_source }}
+        {% if p.skill_category_confidence %}· {{ '%.2f'|format(p.skill_category_confidence) }}{% endif %}</span>
+        {% else %}<span class="muted">untagged</span>{% endif %}</td>
+    <td class="muted" style="font-size:12px;max-width:260px">{{ p.skills or '—' }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="muted" style="font-size:12.5px">Sources column: <b>N</b>aukri ·
+   <b>G</b>ig workers · <b>C</b>BNexus. “exact” = joined on email or phone;
+   “probable” = joined on name + metro with a uniqueness guard;
+   “single-source” = appears in one file only.</p>
+{% endblock %}
