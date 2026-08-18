@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.DS_Store
+
+# Generated, not committed: rebuild with `python -m src.pipeline build`
+db/*.db
+db/*.db-wal
+db/*.db-shm
+
+# Uploaded recordings
+data/audio/*
+!data/audio/.gitkeep
+
+node_modules/
