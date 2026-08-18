@@ -1,0 +1,409 @@
+{
+  "id": "cbSkillTagger0001",
+  "versionId": "00000000-0000-4000-8000-000000000001",
+  "active": false,
+  "name": "ConsultBae \u2013 LLM skill category tagger",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 2
+            }
+          ]
+        }
+      },
+      "id": "every-night-at-02:00",
+      "name": "Every night at 02:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -620,
+        40
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "run-manually",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -620,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "base_url",
+              "value": "http://host.docker.internal:5000",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "api_key",
+              "value": "dev-key-change-me",
+              "type": "string"
+            },
+            {
+              "id": "a3",
+              "name": "batch_size",
+              "value": 60,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "config",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -400,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.base_url }}/api/people/untagged?limit={{ $json.batch_size }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $json.api_key }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "fetch-untagged-people",
+      "name": "Fetch untagged people",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -180,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "data",
+        "options": {}
+      },
+      "id": "split-into-one-item-per-person",
+      "name": "Split into one item per person",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        40,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are classifying people in ConsultBae's talent database by what kind of engineer they are, based only on their skill list.\n\nReturn exactly one of these categories:\n- \"automation-heavy\": their centre of gravity is workflow automation / integration / AI tooling (n8n, Zapier, Make, LangChain, REST API glue, scraping pipelines).\n- \"web-dev\": they primarily build user-facing web applications (React, JavaScript, HTML/CSS, front-end framework work).\n- \"data\": they primarily work with data and databases (SQL, MySQL, MongoDB, Pandas, analytics, ETL).\n- \"hybrid\": two or more of the above are genuinely equal; do not use this as a way to avoid deciding.\n- \"unclear\": the skill list is empty or gives no usable signal.\n\nRules:\n- Judge by the balance of the list, not by the presence of a single skill. Someone with \"SQL, n8n, Zapier, LangChain, REST APIs\" is automation-heavy even though SQL appears.\n- Docker, Python and FastAPI are generic; they support any of the three categories and should never decide the answer on their own.\n- confidence is 0.0-1.0 and should honestly reflect how mixed the list is.\n- rationale must be one short sentence naming the specific skills that decided it.\n\nPerson id: {{ $json.person_id }}\nName: {{ $json.full_name }}\nCity: {{ $json.city }}\nYears of experience: {{ $json.experience_years }}\nSkills: {{ ($json.skills || []).join(\", \") || \"(none recorded)\" }}",
+        "hasOutputParser": true
+      },
+      "id": "classify-skills-with-llm",
+      "name": "Classify skills with LLM",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        260,
+        140
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "openai-chat-model",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        380
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "REPLACE_ME",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"person_id\": {\n      \"type\": \"number\"\n    },\n    \"category\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"automation-heavy\",\n        \"web-dev\",\n        \"data\",\n        \"hybrid\",\n        \"unclear\"\n      ]\n    },\n    \"confidence\": {\n      \"type\": \"number\"\n    },\n    \"rationale\": {\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"person_id\",\n    \"category\",\n    \"confidence\",\n    \"rationale\"\n  ]\n}"
+      },
+      "id": "category-schema",
+      "name": "Category schema",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        420,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalise whatever the LLM handed back into exactly the shape\n// POST /api/people/tags accepts, and never trust it blindly.\nconst VALID = ['automation-heavy', 'web-dev', 'data', 'hybrid', 'unclear'];\nconst out = [];\nconst sourceItems = $('Split into one item per person').all();\nconst items = $input.all();\n\nfor (let i = 0; i < items.length; i++) {\n  const item = items[i];\n  const llm = item.json.output ?? item.json;\n  // The person_id is taken from the ORIGINAL item, not from the LLM. A model\n  // that hallucinates an id would otherwise overwrite the wrong person's row.\n  // chainLlm emits one output item per input item in order, so position is the\n  // reliable link; pairedItem is used when n8n provides it.\n  const idx = item.pairedItem?.item ?? i;\n  const personId = Number(sourceItems[idx]?.json?.person_id ?? llm.person_id);\n\n  let category = String(llm.category ?? '').trim().toLowerCase();\n  if (!VALID.includes(category)) category = 'unclear';\n\n  let confidence = Number(llm.confidence);\n  if (!Number.isFinite(confidence)) confidence = 0;\n  confidence = Math.max(0, Math.min(1, confidence));\n\n  out.push({\n    json: {\n      person_id: personId,\n      category,\n      confidence,\n      rationale: String(llm.rationale ?? '').slice(0, 500),\n      source: 'n8n-llm',\n    },\n  });\n}\n\nreturn out;"
+      },
+      "id": "normalise-llm-output",
+      "name": "Normalise LLM output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Deterministic fallback.\n//\n// This branch runs when the LLM node errors -- no API key configured, rate\n// limit, timeout, malformed JSON. A tagging job over thousands of people must\n// not stop because one provider had a bad minute, and the whole flow must stay\n// demonstrable by someone who has no OpenAI credits.\n//\n// Same category vocabulary, weighted keyword scoring instead of a model.\nconst BUCKETS = {\n  'automation-heavy': ['n8n', 'zapier', 'make', 'langchain', 'rest apis', 'web scraping', 'selenium'],\n  'web-dev':          ['react', 'javascript', 'html', 'css', 'next.js', 'vue', 'angular'],\n  'data':             ['sql', 'mysql', 'mongodb', 'postgresql', 'pandas', 'bigquery'],\n};\n// Generic skills support every bucket, so they get a small weight everywhere.\nconst GENERIC = ['docker', 'python', 'fastapi', 'flask'];\n\nreturn $input.all().map(item => {\n  const skills = (item.json.skills || []).map(s => String(s).toLowerCase().trim());\n  const scores = {};\n  for (const [bucket, keys] of Object.entries(BUCKETS)) {\n    scores[bucket] = skills.filter(s => keys.includes(s)).length;\n  }\n  const generic = skills.filter(s => GENERIC.includes(s)).length * 0.25;\n  for (const b of Object.keys(scores)) scores[b] += generic;\n\n  const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);\n  const [top, topScore] = ranked[0];\n  const [, secondScore] = ranked[1];\n\n  let category, confidence;\n  if (!skills.length || topScore === 0) {\n    category = 'unclear';\n    confidence = 0.2;\n  } else if (topScore - secondScore < 1) {\n    category = 'hybrid';\n    confidence = 0.45;\n  } else {\n    category = top;\n    confidence = Math.min(0.85, 0.5 + (topScore - secondScore) * 0.12);\n  }\n\n  return {\n    json: {\n      person_id: item.json.person_id,\n      category,\n      confidence: Number(confidence.toFixed(2)),\n      rationale: `Rule fallback (LLM unavailable): scored ${JSON.stringify(scores)} over [${skills.join(', ')}].`,\n      source: 'rule-fallback',\n    },\n  };\n});"
+      },
+      "id": "rule-based-fallback",
+      "name": "Rule-based fallback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Runs once for all items. Collapses both branches (LLM + fallback) into a\n// single array so the whole batch is written back in ONE request instead of\n// one HTTP round-trip per person.\nconst results = $input.all().map(i => i.json);\n\nconst seen = new Set();\nconst deduped = [];\nfor (const r of results) {\n  if (!r.person_id || seen.has(r.person_id)) continue;\n  seen.add(r.person_id);\n  deduped.push(r);\n}\n\nreturn [{\n  json: {\n    count: deduped.length,\n    by_source: deduped.reduce((a, r) => (a[r.source] = (a[r.source] || 0) + 1, a), {}),\n    by_category: deduped.reduce((a, r) => (a[r.category] = (a[r.category] || 0) + 1, a), {}),\n    results: deduped,\n  },\n}];"
+      },
+      "id": "collect-batch",
+      "name": "Collect batch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        760,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.base_url }}/api/people/tags",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $('Config').first().json.api_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.results) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "write-tags-back-to-database",
+      "name": "Write tags back to database",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// What the run actually did -- readable in the n8n execution log.\nconst api = $json;\nconst batch = $('Collect batch').first().json;\nreturn [{\n  json: {\n    updated: api.updated,\n    rejected_by_api: api.rejected,\n    still_untagged: api.remaining_untagged,\n    tagged_by: batch.by_source,\n    categories: batch.by_category,\n    finished_at: new Date().toISOString(),\n  },\n}];"
+      },
+      "id": "run-summary",
+      "name": "Run summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        140
+      ]
+    }
+  ],
+  "connections": {
+    "Every night at 02:00": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Fetch untagged people",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch untagged people": {
+      "main": [
+        [
+          {
+            "node": "Split into one item per person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split into one item per person": {
+      "main": [
+        [
+          {
+            "node": "Classify skills with LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify skills with LLM": {
+      "main": [
+        [
+          {
+            "node": "Normalise LLM output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rule-based fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Classify skills with LLM",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Category schema": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Classify skills with LLM",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalise LLM output": {
+      "main": [
+        [
+          {
+            "node": "Collect batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rule-based fallback": {
+      "main": [
+        [
+          {
+            "node": "Collect batch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect batch": {
+      "main": [
+        [
+          {
+            "node": "Write tags back to database",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write tags back to database": {
+      "main": [
+        [
+          {
+            "node": "Run summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "consultbae-assignment"
+  },
+  "tags": [
+    {
+      "name": "consultbae"
+    }
+  ]
+}
