@@ -1,0 +1,27 @@
+{
+  "status": "success",
+  "summary": {
+    "updated": 56,
+    "rejected_by_api": [],
+    "still_untagged": 0,
+    "tagged_by": {
+      "rule-fallback": 56
+    },
+    "categories": {
+      "automation-heavy": 21,
+      "hybrid": 20,
+      "web-dev": 3,
+      "data": 11,
+      "unclear": 1
+    },
+    "finished_at": "2026-08-18T14:44:22.701Z"
+  },
+  "llm_node_error": null,
+  "sample_fallback_result": {
+    "person_id": 1,
+    "category": "automation-heavy",
+    "confidence": 0.62,
+    "rationale": "Rule fallback (LLM unavailable): scored {\"automation-heavy\":3,\"web-dev\":0,\"data\":2} over [langchain, mongodb, rest apis, sql, n8n].",
+    "source": "rule-fallback"
+  }
+}
